@@ -1,0 +1,53 @@
+{
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "triggers": {
+      "When_a_telemetry_event_arrives": {
+        "type": "Request",
+        "kind": "Http",
+        "inputs": {
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "body": {
+                      "type": "object",
+                      "properties": {
+                        "deviceId": { "type": "string" },
+                        "temperature": { "type": "number" },
+                        "humidity": { "type": "number" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "actions": {
+      "Send_alert_email": {
+        "type": "ApiConnection",
+        "inputs": {
+          "host": { "connection": { "name": "@parameters('$connections')['office365']['connectionId']" } },
+          "method": "post",
+          "path": "/v2/Mail",
+          "body": {
+            "To": "<your-email>",
+            "Subject": "[S09] Beehive ALERT: @{triggerBody()?[0]?['data']?['body']?['temperature']} C, @{triggerBody()?[0]?['data']?['body']?['humidity']} %",
+            "Body": "<p>Device @{triggerBody()?[0]?['data']?['body']?['deviceId']} reported temperature outside 32 to 37 C.</p>"
+          }
+        },
+        "runAfter": {}
+      }
+    },
+    "outputs": {},
+    "parameters": { "$connections": { "type": "Object", "defaultValue": {} } }
+  }
+}

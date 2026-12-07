@@ -1,0 +1,15 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "FUNCTIONS_WORKER_RUNTIME": "node",
+    "AzureWebJobsStorage": "<storage connection string>",
+    "IoTHubEventHubConnection": "<IoT Hub built-in endpoint: Event Hub-compatible connection string>",
+    "IOTHUB_EVENTHUB_NAME": "<Event Hub-compatible name>",
+    "CosmosDbConnection": "<Cosmos DB connection string>",
+    "COSMOS_DB": "<database name>",
+    "COSMOS_CONTAINER": "<container name>",
+    "AzureSignalRConnectionString": "<Azure SignalR connection string>",
+    "DEVICE_ID": "s09-2026512834"
+  },
+  "Host": { "CORS": "*" }
+}

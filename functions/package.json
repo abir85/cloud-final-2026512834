@@ -1,0 +1,11 @@
+{
+  "name": "cloud-final-2026512834-functions",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node shared/derive.test.js"
+  },
+  "dependencies": {
+    "@azure/cosmos": "^4.0.0"
+  }
+}

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S09 Beehive Monitor</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<style>
+  :root { --cool:#2563eb; --ok:#16a34a; --hot:#dc2626; --bg:#f6f7f9; --card:#fff; --text:#1f2937; --muted:#6b7280; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 960px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin-bottom: 16px; font-size: .9rem; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(180px,1fr)); gap:12px; }
+  .card { background:var(--card); border-radius:10px; padding:14px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .label { font-size:.75rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  .value { font-size:2rem; font-weight:600; margin-top:4px; }
+  .status { color:#fff; text-align:center; font-weight:700; font-size:1.4rem; }
+  .status.COOL { background: var(--cool); }
+  .status.BROOD-OK { background: var(--ok); }
+  .status.OVERHEAT { background: var(--hot); }
+  .status.none { background:#9ca3af; }
+  .trend { font-size:2.4rem; }
+  .trend.up { color: var(--hot); } .trend.down { color: var(--cool); } .trend.flat { color: var(--muted); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:end; margin-bottom:10px; }
+  label { font-size:.8rem; color:var(--muted); display:flex; flex-direction:column; gap:2px; }
+  input, button { font:inherit; padding:6px 8px; }
+  button { cursor:pointer; }
+  #conn { font-size:.8rem; }
+  .section { margin-top:16px; }
+  table { width:100%; border-collapse:collapse; font-size:.85rem; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid #e5e7eb; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Beehive Monitor (S09)</h1>
+  <div class="sub">Device s09-2026512834 &middot; <span id="conn">connecting...</span></div>
+
+  <div class="grid">
+    <div class="card"><div class="label">Temperature</div><div class="value" id="temp">--</div></div>
+    <div class="card"><div class="label">Humidity</div><div class="value" id="hum">--</div></div>
+    <div class="card"><div class="label">Wet-bulb</div><div class="value" id="wb">--</div></div>
+    <div class="card status none" id="statusCard"><div class="label" style="color:#fff">Status</div><div id="status">--</div></div>
+    <!-- Card widget: wetBulb trend vs previous reading -->
+    <div class="card"><div class="label">Wet-bulb trend</div><div class="trend flat" id="trend">&rarr;</div></div>
+  </div>
+
+  <div class="card section">
+    <div class="label">Latest readings</div>
+    <table><thead><tr><th>Time</th><th>T &deg;C</th><th>RH %</th><th>wetBulb</th><th>Status</th></tr></thead>
+    <tbody id="rows"></tbody></table>
+  </div>
+
+  <!-- Extension C3: history chart -->
+  <div class="card section">
+    <div class="label">History (wet-bulb)</div>
+    <div class="row">
+      <label>From <input type="datetime-local" id="from"></label>
+      <label>To <input type="datetime-local" id="to"></label>
+      <button id="load">Load</button>
+      <span id="histInfo" class="sub"></span>
+    </div>
+    <canvas id="chart" height="110"></canvas>
+  </div>
+</main>
+
+<script>
+// Set this to your Function App URL (no trailing slash).
+const API_BASE = 'https://<your-function-app>.azurewebsites.net';
+
+const TREND_THRESHOLD = 0.5;
+const MAX_ROWS = 15;
+let readings = []; // oldest -> newest
+
+const $ = (id) => document.getElementById(id);
+const fmtTime = (iso) => new Date(iso).toLocaleTimeString();
+
+function trendOf(prev, curr) {
+  if (prev == null) return 'flat';
+  const d = Math.round((curr - prev) * 100) / 100;
+  if (d > TREND_THRESHOLD) return 'up';
+  if (d < -TREND_THRESHOLD) return 'down';
+  return 'flat';
+}
+
+function render() {
+  const cur = readings[readings.length - 1];
+  if (!cur) return;
+  $('temp').textContent = cur.temperature.toFixed(1) + ' °C';
+  $('hum').textContent = cur.humidity.toFixed(1) + ' %';
+  $('wb').textContent = cur.wetBulb.toFixed(2) + ' °C';
+  $('status').textContent = cur.status;
+  $('statusCard').className = 'card status ' + cur.status.replace(' ', '-');
+
+  const prev = readings.length > 1 ? readings[readings.length - 2].wetBulb : null;
+  const t = trendOf(prev, cur.wetBulb);
+  const el = $('trend');
+  el.className = 'trend ' + t;
+  el.textContent = t === 'up' ? '↑' : t === 'down' ? '↓' : '→';
+
+  $('rows').innerHTML = readings.slice().reverse().map((r) =>
+    `<tr><td>${fmtTime(r.timestamp)}</td><td>${r.temperature.toFixed(1)}</td><td>${r.humidity.toFixed(1)}</td>` +
+    `<td>${r.wetBulb.toFixed(2)}</td><td>${r.status}</td></tr>`).join('');
+}
+
+async function loadRecent() {
+  const res = await fetch(`${API_BASE}/api/getReadings?count=${MAX_ROWS}`);
+  readings = await res.json();
+  render();
+}
+
+async function startSignalR() {
+  const conn = new signalR.HubConnectionBuilder()
+    .withUrl(`${API_BASE}/api`)
+    .withAutomaticReconnect()
+    .build();
+  conn.on('newReading', (r) => {
+    readings.push(r);
+    if (readings.length > MAX_ROWS) readings.shift();
+    render();
+  });
+  conn.onreconnecting(() => ($('conn').textContent = 'reconnecting...'));
+  conn.onreconnected(() => ($('conn').textContent = 'live'));
+  conn.onclose(() => ($('conn').textContent = 'disconnected'));
+  await conn.start();
+  $('conn').textContent = 'live';
+}
+
+// ---- C3 history chart ----
+let chart;
+function toLocalInput(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+async function loadHistory() {
+  const from = new Date($('from').value);
+  const to = new Date($('to').value);
+  if (isNaN(from) || isNaN(to)) { $('histInfo').textContent = 'Pick both dates'; return; }
+  const url = `${API_BASE}/api/getHistory?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`;
+  const res = await fetch(url);
+  if (!res.ok) { $('histInfo').textContent = 'Error ' + res.status; return; }
+  const data = await res.json();
+  $('histInfo').textContent = data.length + ' readings';
+  const cfg = {
+    labels: data.map((r) => new Date(r.timestamp).toLocaleString()),
+    datasets: [{ label: 'wetBulb (°C)', data: data.map((r) => r.wetBulb), borderColor: '#16a34a', tension: 0.2, pointRadius: 2 }],
+  };
+  if (chart) { chart.data = cfg; chart.update(); }
+  else chart = new Chart($('chart'), { type: 'line', data: cfg, options: { responsive: true } });
+}
+
+const now = new Date();
+$('to').value = toLocalInput(now);
+$('from').value = toLocalInput(new Date(now.getTime() - 60 * 60 * 1000));
+$('load').addEventListener('click', loadHistory);
+
+loadRecent().catch((e) => ($('conn').textContent = 'API error'));
+startSignalR().catch(() => ($('conn').textContent = 'SignalR failed'));
+</script>
+</body>
+</html>
