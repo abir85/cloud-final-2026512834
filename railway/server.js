@@ -14,12 +14,25 @@ const ALERT_EMAIL = process.env.ALERT_EMAIL || '';
 const ALERT_FROM = process.env.ALERT_FROM || 'onboarding@resend.dev';
 const SILENT_MS = 15 * 60 * 1000;
 
-// ---------- storage: Postgres if DATABASE_URL is set, otherwise memory ----------
-let store;
-(async function initStore() {
-  if (process.env.DATABASE_URL) {
+// ---------- storage: memory first, Postgres when DATABASE_URL works ----------
+const mem = [];
+let store = {
+  async insert(d) { mem.push(d); if (mem.length > 5000) mem.shift(); },
+  async latest(n) { return mem.filter((x) => x.deviceId === DEVICE_ID).slice(-n); },
+  async range(from, to) {
+    return mem.filter((x) => x.deviceId === DEVICE_ID && x.timestamp >= from && x.timestamp <= to).slice(0, 1000);
+  },
+};
+console.log('storage: memory');
+
+async function initPostgres() {
+  const url = process.env.DATABASE_URL;
+  if (!url) return console.log('DATABASE_URL not set, staying on memory storage');
+  try {
     const { Pool } = require('pg');
-    const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
+    // Railway private network (railway.internal) has no TLS; the public proxy does.
+    const ssl = /railway\.internal/.test(url) ? false : { rejectUnauthorized: false };
+    const pool = new Pool({ connectionString: url, ssl });
     await pool.query(`CREATE TABLE IF NOT EXISTS readings (
       id TEXT PRIMARY KEY, device_id TEXT, scenario TEXT, temperature REAL, humidity REAL,
       wet_bulb REAL, status TEXT, ts TIMESTAMPTZ)`);
@@ -41,18 +54,11 @@ let store;
       },
     };
     console.log('storage: postgres');
-  } else {
-    const mem = [];
-    store = {
-      async insert(d) { mem.push(d); if (mem.length > 5000) mem.shift(); },
-      async latest(n) { return mem.filter((x) => x.deviceId === DEVICE_ID).slice(-n); },
-      async range(from, to) {
-        return mem.filter((x) => x.deviceId === DEVICE_ID && x.timestamp >= from && x.timestamp <= to).slice(0, 1000);
-      },
-    };
-    console.log('storage: memory (set DATABASE_URL for Postgres)');
+  } catch (e) {
+    console.error('Postgres failed, staying on memory storage:', e.message);
   }
-})();
+}
+initPostgres();
 
 // ---------- email ----------
 async function sendEmail(subject, html) {
