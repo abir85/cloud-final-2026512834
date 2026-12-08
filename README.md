@@ -78,15 +78,15 @@ Dashboard widget: wetBulb trend arrow vs previous reading (↑ if rose by more t
 
 - What: `getHistory?from=<ISO>&to=<ISO>` returns the readings of my device in a time range, and the dashboard draws a line chart of `wetBulb` for the range the user picks.
 - How: the Function runs a parameterised Cosmos DB query (`WHERE c.deviceId = @d AND c.timestamp >= @from AND c.timestamp <= @to ORDER BY c.timestamp ASC`), restricted to one partition and capped at 1000 rows to save RU. The dashboard uses Chart.js.
-- Why: TODO write your own reason here (for example: it was not self-study, it reuses the Cosmos DB query skills from class, and a beekeeper wants to see the brood temperature trend over a day).
+- Why I chose it: C3 is not a self-study option, so I could build it with what we learned in class (Functions, Cosmos DB queries and a browser dashboard) and be sure that I can explain and change every line during the defense. It also helps my customer: a beekeeper wants to see how the wet-bulb value of the hive changed over the last hours or days, not only the latest reading, to see whether the brood nest stayed in the BROOD OK band.
 
 ## 6. Problems and solutions
 
-TODO: write at least three real problems you met and how you solved them.
+1. **Git push was rejected with 403.** `git push` failed with `Permission to abir85/cloud-final-2026512834.git denied to <another user>`. Windows had cached the GitHub login of a different account in Credential Manager, so Git pushed as that account. Solution: I listed the saved credentials with `cmdkey /list | findstr github`, deleted the entry with `cmdkey /delete:git:https://github.com`, and ran `git push` again. Git Credential Manager asked me to sign in in the browser and I authorised with my own account.
 
-1. TODO
-2. TODO
-3. TODO
+2. **Could not get an Azure for Students subscription.** Signing in with my personal Outlook account sent me to the paid "free account" sign-up that asks for a credit card, and the student offer said I was not eligible. With my other account the verification page said that my school email had already been used this year, and the portal showed 0 subscriptions. Reason: the student offer is linked to one Microsoft account per student, and the lab was done under a different account. Solution: TODO write how this was finally solved (for example, the account that holds the lab subscription, or the answer from the instructor or Microsoft support).
+
+3. **Wokwi sketch failed to connect to IoT Hub (`failed rc=-2`).** The sketch compiled and connected to WiFi, but the MQTT connection failed again and again. The state code -2 of PubSubClient means that the TCP connection to the server could not be made. I had only placeholder values in `secrets.h`, so the host did not exist. Solution: keep the real IoT Hub host and SAS token in `secrets.h`, which is git-ignored, and keep only `secrets.h.example` in the repository. TODO confirm after the real IoT Hub is connected.
 
 ## 7. Demo video
 
