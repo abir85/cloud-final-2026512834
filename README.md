@@ -8,44 +8,43 @@
 
 Card settings: device ID `s09-2026512834`, `scenario = "S09"`, sending interval 45 s, tags `course = cloud-final`, `scenario = S09`.
 
-## 2. Architecture
+> **Important note about the platform.** I could not get an Azure subscription (see problem 2 below), so the
+> running system is built on **Railway**. The folder `railway/` is the deployed system. The folders `functions/`,
+> `logicapp/`, `dashboard/` and `firmware/sketch.ino` contain my Azure version, which was written but **never
+> deployed or tested on Azure**. I kept them in the repository to show the intended Azure design.
+
+## 2. Architecture (deployed on Railway)
 
 ```
-Wokwi ESP32-S3 + DHT22
-        | MQTT (TLS, one connection, application/json, utf-8)
+Wokwi ESP32-S3 + DHT22   (every 45 s)
+        | HTTPS POST /telemetry, JSON, header X-Api-Key
         v
-   Azure IoT Hub (F1) ---- route: archive ----> Blob Storage (raw JSON)
-        |  \---- route: events (built-in endpoint)
-        |                         |
-        |                         v
-        |              Function processTelemetry
-        |               |-> Cosmos DB (wetBulb, status)
-        |               '-> Azure SignalR -> Dashboard (live)
-        |
-        '--> Event Grid (filter temp outside 32-37) --> Logic App --> Alert email
+Railway service "cloud-final-2026512834" (Node.js)
+   |-- computes wetBulb (Stull) and status
+   |-- stores the reading in ----------------> Railway Postgres  (table readings)
+   |-- pushes the reading live (SSE /events) -> Dashboard in the browser (served by the same service)
+   |-- temperature outside 32 to 37 C ------> Resend email API -> alert email
+   '-- timer: no reading for 15 minutes ----> Resend email API -> silent-device email
 
-Dashboard --HTTP--> getReadings / getHistory (Functions, CORS) --> Cosmos DB
-Azure Monitor: silent-device alert (no telemetry for 15 min) --> email
+Dashboard --GET /api/getReadings, /api/getHistory--> same Railway service --> Postgres
 ```
 
 ## 3. Resource inventory
 
-Fill in your real names. Every row must carry the tags `course = cloud-final` and `scenario = S09`.
+Railway has no resource tags. The required tags are written here and in the Railway project description instead.
 
-| Resource name | Type | Tier / plan | Region | Tags |
+| Resource name | Type | Tier or plan | Region | Tags |
 |---|---|---|---|---|
-| TODO | IoT Hub | F1 (free) | TODO | course=cloud-final, scenario=S09 |
-| TODO | Storage account | Standard LRS | TODO | course=cloud-final, scenario=S09 |
-| TODO | Cosmos DB account | Free tier | TODO | course=cloud-final, scenario=S09 |
-| TODO | Function App | Consumption | TODO | course=cloud-final, scenario=S09 |
-| TODO | Azure SignalR Service | Free | TODO | course=cloud-final, scenario=S09 |
-| TODO | Event Grid subscription / topic | Basic | TODO | course=cloud-final, scenario=S09 |
-| TODO | Logic App | Consumption | TODO | course=cloud-final, scenario=S09 |
-| TODO | Azure Monitor alert rule + action group | n/a | TODO | course=cloud-final, scenario=S09 |
+| cloud-final-2026512834 | Railway service (Node.js, from GitHub repo, root `/railway`) | Trial plan | US East | course=cloud-final, scenario=S09 (documented, Railway has no tags) |
+| Postgres | Railway database | Trial plan | US East | course=cloud-final, scenario=S09 (documented) |
+| Resend | Email API (alerts) | Free | n/a | n/a |
+| abir85/cloud-final-2026512834 | GitHub repository | Free | n/a | n/a |
+
+Environment variables of the service: `DATABASE_URL`, `INGEST_KEY`, `DEVICE_ID`, `RESEND_API_KEY`, `ALERT_EMAIL` (values are not in the repository).
 
 ## 4. Derived metric and status
 
-Stull wet-bulb temperature, computed in `functions/shared/derive.js` and used by `processTelemetry`:
+Stull wet-bulb temperature, computed in `railway/derive.js` (same code as `functions/shared/derive.js`):
 
 ```
 wetBulb = T*atan(0.151977*sqrt(RH+8.313659)) + atan(T+RH) - atan(RH-1.676331)
@@ -60,7 +59,7 @@ The result is rounded to 2 decimals, stored as `wetBulb`, and the rounded value 
 | 20 up to (not incl.) 28 | BROOD OK |
 | 28 or higher | OVERHEAT |
 
-Test vectors (run `npm test` in `functions/`):
+Test vectors (run `npm test` in `railway/`):
 
 | T | RH | wetBulb | status | Email alert |
 |---|---|---|---|---|
@@ -69,33 +68,35 @@ Test vectors (run `npm test` in `functions/`):
 
 Colours on the dashboard: COOL blue, BROOD OK green, OVERHEAT red.
 
-Alert: Event Grid advanced filter `NumberNotInRange data.body.temperature, 32 to 37`.
-Subject: `[S09] Beehive ALERT: <temperature> C, <humidity> %`.
-Silent-device alert: email when no telemetry for 15 minutes.
+Alert: temperature outside 32 to 37 °C. Subject: `[S09] Beehive ALERT: <temperature> C, <humidity> %`.
+Silent-device alert: email when no telemetry for 15 minutes (`[S09] Beehive SILENT: no telemetry for 15 minutes`).
 Dashboard widget: wetBulb trend arrow vs previous reading (↑ if rose by more than 0.5, ↓ if fell by more than 0.5, → otherwise).
 
 ## 5. Extension: C3 History API and chart
 
-- What: `getHistory?from=<ISO>&to=<ISO>` returns the readings of my device in a time range, and the dashboard draws a line chart of `wetBulb` for the range the user picks.
-- How: the Function runs a parameterised Cosmos DB query (`WHERE c.deviceId = @d AND c.timestamp >= @from AND c.timestamp <= @to ORDER BY c.timestamp ASC`), restricted to one partition and capped at 1000 rows to save RU. The dashboard uses Chart.js.
-- Why I chose it: C3 is not a self-study option, so I could build it with what we learned in class (Functions, Cosmos DB queries and a browser dashboard) and be sure that I can explain and change every line during the defense. It also helps my customer: a beekeeper wants to see how the wet-bulb value of the hive changed over the last hours or days, not only the latest reading, to see whether the brood nest stayed in the BROOD OK band.
+- What: `GET /api/getHistory?from=<ISO>&to=<ISO>` returns the readings of my device in a time range, and the dashboard draws a line chart of `wetBulb` for the range the user picks.
+- How: the service runs a parameterised SQL query (`WHERE device_id = $1 AND ts >= $2 AND ts <= $3 ORDER BY ts`), capped at 1000 rows. The dashboard uses Chart.js.
+- Why I chose it: C3 is not a self-study option, so I could build it with what we learned in class (an API, a database query and a browser dashboard) and be sure that I can explain and change every line during the defense. It also helps my customer: a beekeeper wants to see how the wet-bulb value of the hive changed over the last hours or days, not only the latest reading, to see whether the brood nest stayed in the BROOD OK band.
 
 ## 6. Problems and solutions
 
 1. **Git push was rejected with 403.** `git push` failed with `Permission to abir85/cloud-final-2026512834.git denied to <another user>`. Windows had cached the GitHub login of a different account in Credential Manager, so Git pushed as that account. Solution: I listed the saved credentials with `cmdkey /list | findstr github`, deleted the entry with `cmdkey /delete:git:https://github.com`, and ran `git push` again. Git Credential Manager asked me to sign in in the browser and I authorised with my own account.
 
-2. **Could not get an Azure for Students subscription.** Signing in with my personal Outlook account sent me to the paid "free account" sign-up that asks for a credit card, and the student offer said I was not eligible. With my other account the verification page said that my school email had already been used this year, and the portal showed 0 subscriptions. Reason: the student offer is linked to one Microsoft account per student, and the lab was done under a different account. Solution: TODO write how this was finally solved (for example, the account that holds the lab subscription, or the answer from the instructor or Microsoft support).
+2. **Could not get an Azure for Students subscription.** Signing in with my personal Outlook account sent me to the paid sign-up that asks for a credit card, and the student offer said I was not eligible. With my other account the verification page said that my school email had already been used this year, and the Azure portal showed 0 subscriptions. Reason: the student offer is linked to one Microsoft account per student, and my lab account could not be found. Solution: I could not create the Azure resources, so I rebuilt the pipeline on Railway (Node.js service, Postgres, email API) and kept my Azure code in the repository.
 
-3. **Wokwi sketch failed to connect to IoT Hub (`failed rc=-2`).** The sketch compiled and connected to WiFi, but the MQTT connection failed again and again. The state code -2 of PubSubClient means that the TCP connection to the server could not be made. I had only placeholder values in `secrets.h`, so the host did not exist. Solution: keep the real IoT Hub host and SAS token in `secrets.h`, which is git-ignored, and keep only `secrets.h.example` in the repository. TODO confirm after the real IoT Hub is connected.
+3. **The first Wokwi sketch could not connect (`failed rc=-2`).** The MQTT client for IoT Hub connected to WiFi but the connection to the server failed again and again. The state code -2 of PubSubClient means that the connection to the server could not be made; the host in `secrets.h` was only a placeholder. Solution: for the Railway version the device sends the reading with an HTTPS POST (`railway/sketch_http.ino`) to the Railway URL, and the real URL and key are in `secrets.h`, which is not in the repository.
+
+4. **First Railway deploy failed during the build.** Railway looked for `package.json` in the repository root, but my service is in the folder `railway/`. Solution: in the service settings I set the Root Directory to `/railway`, and the next deploy was successful.
+
+5. **Data was lost on restart.** The first version of the server kept the readings in memory. Solution: I added a Railway Postgres database, `DATABASE_URL` as a variable, and the server now stores every reading in the table `readings`. If the database is not reachable, the server falls back to memory and writes a message to the log.
 
 ## 7. Demo video
 
-TODO: link (unlisted YouTube or Google Drive, max 5 minutes, check it opens in a private window).
+Link: (paste the unlisted YouTube or Google Drive link here)
 
 ## Repository layout
 
-- `firmware/` Wokwi sketch, diagram.json, Wokwi link (`secrets.h` is git-ignored)
-- `functions/` processTelemetry, getReadings, getHistory, negotiate (+ `shared/`)
-- `dashboard/` index.html
-- `logicapp/` workflow JSON
+- `railway/` the deployed system: `server.js`, `derive.js`, `public/index.html` (dashboard), `sketch_http.ino`, `test.js`
+- `firmware/` Wokwi project files (`diagram.json`, Wokwi link, Azure/MQTT sketch; `secrets.h` is git-ignored)
+- `functions/`, `logicapp/`, `dashboard/` Azure version, written but not deployed
 - `docs/evidence/` screenshots
